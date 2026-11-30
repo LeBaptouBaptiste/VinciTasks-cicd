@@ -10,12 +10,26 @@ permissions:
   contents: read
 jobs:
   test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ["3.11", "3.12"]
+      - run: pip install -r requirements-dev.txt
+      - run: pytest --junitxml=rapport-tests.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapport-tests
+          if: always()
+
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-dev.txt
+      - run: pip install ruff
       - run: ruff check .
-      - run: pytest --junitxml=rapport-tests.xml
