@@ -25,7 +25,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rapport-tests
-          path: rapport-tests.xml
+          path: rapport-tests-${{ matrix.python-version }}.xml
           if: always()
 
   lint:
