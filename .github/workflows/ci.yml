@@ -28,12 +28,12 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: pytest --junitxml=rapport-tests.xml
+      - run: pytest --junitxml=rapport-tests-${{ matrix.python-version }}.xml
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: rapport-tests
+          name: rapport-tests-${{ matrix.python-version }}
           path: rapport-tests-${{ matrix.python-version }}.xml
-          if: always()
 
   lint:
     runs-on: ubuntu-latest
