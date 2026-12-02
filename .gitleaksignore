@@ -1,0 +1,10 @@
+# Secrets révoqués : ils restent dans l'historique Git (non réécrit, voir RAPPORT.md, Jour 3, étape 2)
+# mais ne donnent plus accès à rien. Ne jamais ajouter ici un secret encore actif.
+
+# Paire de clés de stockage, app/config.py, commit 92c1d2b — révoquée le 2026-12-02
+92c1d2b93a26f7c640960a9fb887be697af3d214:app/config.py:generic-api-key:10
+92c1d2b93a26f7c640960a9fb887be697af3d214:app/config.py:aws-access-token:9
+
+# Même identifiant de clé (révoqué) recopié par erreur dans RAPPORT.md, commit 3ec8490,
+# valeur masquée dans le commit suivant — 2026-12-02
+3ec8490f3b309ac38c4b615dc1c1c35990d25ff4:RAPPORT.md:aws-access-token:250
