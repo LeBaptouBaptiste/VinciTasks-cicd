@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Chaque lundi à 6 h UTC : détecte les nouvelles CVE même sans changement de code
+    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 # Aucun droit par défaut : chaque job déclare ce dont il a besoin
@@ -14,6 +17,7 @@ concurrency:
   group: securite-${{ github.ref }}
   cancel-in-progress: true
 
+# Les cinq jobs tournent en parallèle (aucun needs:)
 jobs:
   secrets:
     name: Secrets (gitleaks)
@@ -30,3 +34,101 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Pas de commentaire sur la PR : évite de donner pull-requests: write au job
           GITLEAKS_ENABLE_COMMENTS: false
+
+  # SAST Semgrep : non bloquant, les résultats vont dans Security › Code scanning
+  sast:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    container:
+      image: semgrep/semgrep@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1 # 1.186.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Sans --error, semgrep renvoie 0 même s'il trouve des problèmes : le job sert de rapport
+      - run: semgrep scan --config p/python --config p/owasp-top-ten --metrics=off --sarif --output semgrep.sarif
+      - uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # SAST Bandit : bloquant à partir de la sévérité moyenne (PSSI R4)
+  bandit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: pip install bandit==1.9.4
+      - run: bandit -r app wsgi.py --severity-level medium
+
+  # SCA : vulnérabilités connues dans les dépendances (PSSI R3)
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.10.1
+      - name: pip-audit
+        run: pip-audit -r requirements.txt
+      # Trivy tourne même si pip-audit a échoué, pour avoir les deux avis dans le même run
+      - name: Trivy (dépôt)
+        if: success() || failure()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # Image : scan avant publication (PSSI R5) et SBOM conservé 90 jours (PSSI R6, R10)
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg APP_VERSION=scan -t vincitasks:scan .
+      - name: Trivy (image)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: vincitasks:scan
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      # Le SBOM est produit et archivé même si le scan a échoué : c'est l'inventaire de l'image
+      - name: SBOM CycloneDX
+        if: success() || failure()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: vincitasks:scan
+          format: cyclonedx
+          output: sbom.cdx.json
+          skip-setup-trivy: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success() || failure()
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom.cdx.json
+          retention-days: 90
