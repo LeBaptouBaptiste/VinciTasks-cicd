@@ -246,8 +246,10 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
   | `app/config.py:10` (commit `92c1d2b`) | `generic-api-key` | **Vrai secret** | `STORAGE_SECRET_ACCESS_KEY` : chaîne aléatoire de 40 caractères à forte entropie (5,13), au format d'une clé secrète d'accès au stockage (type AWS). Associée à l'identifiant de la ligne 9, elle donne un accès complet au stockage. |
 
   Le même fichier contient deux autres valeurs sensibles que gitleaks **ne détecte pas** :
-  - `SECRET_KEY = "vinci-super-secret-key-2026"` (ligne 8) : c'est un vrai secret, la clé Flask qui signe les sessions. Mais c'est une phrase lisible, d'entropie trop faible pour la règle générique, et aucune règle ne cible le nom `SECRET_KEY`.
-  - `STORAGE_ACCESS_KEY_ID = "AKIAZ7VINCITASKS0001"` (ligne 9) : un identifiant de clé, sensible car il forme une paire avec la clé secrète. La règle `aws-access-token` attend `AKIA` suivi de 16 caractères en base32 (`A-Z` et `2-7`). Les chiffres `0` et `1` de `0001` sortent de cet alphabet, donc la règle ne correspond pas.
+  - `SECRET_KEY` (ligne 8) : c'est un vrai secret, la clé Flask qui signe les sessions. Mais sa valeur est une phrase lisible, d'entropie trop faible pour la règle générique, et aucune règle ne cible le nom `SECRET_KEY`.
+  - `STORAGE_ACCESS_KEY_ID` (ligne 9, valeur `AKIA…` masquée ici) : un identifiant de clé, sensible car il forme une paire avec la clé secrète. **La détection dépend de la version de gitleaks.** Depuis les versions récentes (ici 8.30.1), la règle `aws-access-token` attend `AKIA` suivi de 16 caractères en base32 (`A-Z` et `2-7`). La valeur se termine par les chiffres `0` et `1`, qui sortent de cet alphabet, donc la règle ne correspond pas. La version 8.24.3, embarquée par `gitleaks-action@v2`, accepte `[A-Z0-9]{16}` et **la détecte** (voir l'étape 4).
+
+  > Remarque : on ne recopie jamais la valeur d'un secret dans un rapport ou un ticket, même révoqué. Une première version de ce rapport citait l'identifiant en entier, et le job gitleaks de la PR l'a bloquée (voir les difficultés).
 
   `bandit -r app wsgi.py` remonte 5 alertes, dont deux **B105** (`hardcoded_password_string`) : `app/config.py:8` (`SECRET_KEY`) et `app/config.py:10` (`STORAGE_SECRET_ACCESS_KEY`). Les autres alertes concernent la partie B : B608 injection SQL dans `routes.py:73`, B506 `yaml.load` dans `routes.py:81`, B104 écoute sur `0.0.0.0` dans `wsgi.py`.
 
@@ -301,10 +303,13 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
     Ce comportement est voulu : quiconque clone le dépôt récupère le secret. Pour que le contrôle repasse au vert sans réécrire l'historique (voir l'étape 2), le fichier `.gitleaksignore` liste l'empreinte du secret **révoqué**, accompagnée de la date de révocation :
     ```
-    # STORAGE_SECRET_ACCESS_KEY, app/config.py, commit 92c1d2b — révoqué le 2026-12-02
+    # Paire de clés de stockage, app/config.py, commit 92c1d2b — révoquée le 2026-12-02
     92c1d2b93a26f7c640960a9fb887be697af3d214:app/config.py:generic-api-key:10
+    92c1d2b93a26f7c640960a9fb887be697af3d214:app/config.py:aws-access-token:9
+    # Même identifiant de clé (révoqué) recopié par erreur dans RAPPORT.md, commit 3ec8490 …
+    3ec8490f3b309ac38c4b615dc1c1c35990d25ff4:RAPPORT.md:aws-access-token:250
     ```
-    Avec ce fichier, le scan complet des 31 commits donne `no leaks found`. L'empreinte inclut le commit, le fichier, la règle et la ligne : seule cette occurrence est ignorée, et toute nouvelle fuite reste bloquante.
+    L'empreinte `aws-access-token:9` n'apparaît qu'avec gitleaks 8.24.3, la version utilisée par la CI. Avec ce fichier, le scan complet de l'historique donne `no leaks found` en 8.24.3 comme en 8.30.1. L'empreinte inclut le commit, le fichier, la règle et la ligne : seule cette occurrence est ignorée, et toute nouvelle fuite reste bloquante.
 
   - `.pre-commit-config.yaml` déclare le hook `gitleaks` (v8.30.1), installé avec `pre-commit install`. Le hook analyse les fichiers indexés à chaque `git commit`. Une tentative de commit d'un faux jeton `ghp_` suivi de 36 caractères est refusée : règle `github-pat`, « leaks found: 1 ».
 
@@ -351,5 +356,12 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
   - Premier essai du hook pre-commit : le commit du faux jeton **est passé** (« Detect hardcoded secrets… Passed »). Sous Windows PowerShell 5.1, `echo '…' > fichier` écrit en **UTF-16**. Git a traité le fichier comme binaire (`Bin 0 -> 120 bytes`), et gitleaks n'a pas reconnu le motif `ghp_…` dans ce texte encodé. Le commit local a été annulé (il n'avait pas été poussé) et le test refait avec `Set-Content -Encoding ascii` : cette fois, refus. Leçon : un contrôle local se contourne, même involontairement. Le scan gitleaks en CI et la push protection de GitHub restent indispensables.
 
     ![Commit du jeton en UTF-16 non détecté](<Capture d'écran 2026-12-02 154259.png>)
+
+  - Le premier passage du job `Secrets (gitleaks)` sur la PR a échoué avec `aws-access-token` dans `RAPPORT.md` ligne 250. J'avais recopié l'identifiant de clé `AKIA…` dans le rapport pour expliquer pourquoi gitleaks ne le détectait pas… Or la CI utilise gitleaks 8.24.3, via `gitleaks-action@v2`, dont la règle AWS est plus large que celle de la 8.30.1 installée en local : elle détectait donc la valeur, dans le rapport comme dans l'historique de `config.py`. Corrections :
+    - valeur masquée dans le rapport ;
+    - les deux empreintes ajoutées à `.gitleaksignore` (secret déjà révoqué) ;
+    - vérification locale avec les deux versions.
+
+    Leçons : un document peut fuiter un secret autant que le code, et l'outil local doit être à la même version que celui de la CI, sinon les résultats divergent.
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
