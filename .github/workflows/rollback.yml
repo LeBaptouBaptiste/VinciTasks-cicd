@@ -1,0 +1,68 @@
+name: Rollback production
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à redéployer en production (ex. 1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Un seul déploiement en production à la fois
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Retour arrière en production
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Vérifier que l'image existe
+        id: img
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version invalide « ${VERSION} » : format attendu X.Y.Z (ex. 1.0.0)"
+            exit 1
+          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          if ! docker pull "$IMAGE"; then
+            echo "::error::L'image ${IMAGE} n'existe pas dans le registre, retour arrière impossible"
+            exit 1
+          fi
+          DIGEST_REF=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "Image ${IMAGE} -> ${DIGEST_REF}"
+          echo "ref=${DIGEST_REF}" >> "$GITHUB_OUTPUT"
+      - name: Déploiement
+        run: bash scripts/deploy.sh production "${{ steps.img.outputs.ref }}"
+      - name: Test de fumée
+        run: bash scripts/smoke-test.sh "$VERSION"
+      - name: Résumé du retour arrière
+        env:
+          IMAGE: ${{ steps.img.outputs.ref }}
+        run: |
+          {
+            echo "## Retour arrière en production"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Version restaurée | \`${VERSION}\` |"
+            echo "| Image | \`${IMAGE}\` |"
+            echo "| Déclenché par | ${GITHUB_ACTOR} |"
+            echo "| Test de fumée réussi à | $(date -u '+%Y-%m-%d %H:%M:%S') UTC |"
+          } >> "$GITHUB_STEP_SUMMARY"
