@@ -367,6 +367,24 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   Enfin, le premier déploiement en production après la fusion (run 46916641467) a reçu `SECRET_KEY` depuis le secret d'environnement : la valeur apparaît masquée (`SECRET_KEY: ***`) dans les journaux, et le test de fumée est passé.
 
+- Pipeline de sécurité (étape 7) :
+
+  `security.yml` se déclenche sur les push dans `main`, les PR vers `main`, chaque lundi à 6 h UTC (`schedule`, pour détecter les CVE publiées depuis le dernier changement de code) et à la main. Ses cinq jobs tournent **en parallèle**, sans `needs:` :
+
+  | Job | Outil | Configuration | Bloquant ? | Droits |
+  |---|---|---|---|---|
+  | `secrets` | gitleaks | historique complet (`fetch-depth: 0`) | Oui | `contents: read` |
+  | `sast` | Semgrep (conteneur `semgrep/semgrep` épinglé par digest) | `semgrep scan --config p/python --config p/owasp-top-ten --sarif --output semgrep.sarif`, puis `github/codeql-action/upload-sarif@v3` | Non (rapport) : sans `--error`, semgrep renvoie 0 | `contents: read`, `security-events: write` |
+  | `bandit` | Bandit 1.9.4 | `bandit -r app wsgi.py --severity-level medium` | Oui | `contents: read` |
+  | `sca` | pip-audit 2.10.1 + Trivy | `pip-audit -r requirements.txt`, puis `trivy-action` en `scan-type: fs`, `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: "1"` | Oui | `contents: read` |
+  | `image` | Trivy | `docker build`, scan de l'image avec les mêmes seuils, SBOM `format: cyclonedx` archivé par `upload-artifact` (`retention-days: 90`) | Oui | `contents: read` |
+
+  Choix de mise en œuvre :
+  - Les outils sont figés à une version précise : actions par SHA, image Semgrep par digest, `bandit==1.9.4`, `pip-audit==2.10.1`. Le résultat d'un contrôle ne doit pas changer parce qu'un outil a été mis à jour en silence, comme gitleaks à l'étape 4. Dependabot se charge de proposer les mises à jour.
+  - Dans `sca`, Trivy s'exécute même si pip-audit a échoué (`if: success() || failure()`) : les deux avis apparaissent dans le même run.
+  - Dans `image`, le SBOM est produit et archivé **même si le scan échoue**. C'est l'inventaire de ce qui a été construit, utile justement quand il y a un problème à analyser.
+  - Le SARIF de Semgrep est envoyé même si l'étape précédente échoue (`if: always()`). Les résultats apparaissent dans Security › Code scanning, avec la ligne de code et l'historique de chaque alerte.
+
 - Difficultés rencontrées (jour 3) :
 
   - Premier essai du hook pre-commit : le commit du faux jeton **est passé** (« Detect hardcoded secrets… Passed »). Sous Windows PowerShell 5.1, `echo '…' > fichier` écrit en **UTF-16**. Git a traité le fichier comme binaire (`Bin 0 -> 120 bytes`), et gitleaks n'a pas reconnu le motif `ghp_…` dans ce texte encodé. Le commit local a été annulé (il n'avait pas été poussé) et le test refait avec `Set-Content -Encoding ascii` : cette fois, refus. Leçon : un contrôle local se contourne, même involontairement. Le scan gitleaks en CI et la push protection de GitHub restent indispensables.
