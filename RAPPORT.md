@@ -77,7 +77,7 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
 - Pipeline obligatoire (étape 12) :
 
-  Le ruleset de `main` exige les status checks `lint` et `test`, ainsi qu'une branche à jour avant fusion (*Require branches to be up to date before merging*). Avec un test cassé, la PR ne peut pas être fusionnée : le bouton « Merge pull request » est grisé, `test (3.12)` est en échec et `test (3.11)` est annulé automatiquement (*fail-fast* de la matrice).
+  Le ruleset de `main` exige les status checks `lint`, `test (3.11)` et `test (3.12)`, ainsi qu'une branche à jour avant fusion (*Require branches to be up to date before merging*). Avec un test cassé, la PR ne peut pas être fusionnée : le bouton « Merge pull request » est grisé, `test (3.12)` est en échec et `test (3.11)` est annulé automatiquement (*fail-fast* de la matrice).
 
   ![Fusion bloquée par un test en échec](<Capture d'écran 2026-11-30 162704.png>)
 
@@ -88,8 +88,8 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 - Difficultés rencontrées :
 
   - Plusieurs premières versions du workflow étaient invalides : GitHub créait une exécution en échec de 0 s, sans aucun job. Il a fallu plusieurs commits de correction avant d'obtenir un fichier valide.
-  - Archivage du rapport JUnit : `if: always()` avait été placé dans le bloc `with:` de `upload-artifact` au lieu du niveau de l'étape (GitHub l'ignore avec l'avertissement `Unexpected input(s) 'if'`), et le chemin du fichier ne correspondait pas au nom généré par `pytest` (`Input required and not supplied: path`).
-  - Le nom des checks obligatoires : avec une matrice, GitHub nomme les jobs `test (3.11)` et `test (3.12)`. Un check obligatoire nommé simplement `test` n'est jamais reporté et reste « Expected — Waiting for status to be reported ».
+  - Archivage du rapport JUnit : `if: always()` avait été placé dans le bloc `with:` de `upload-artifact` au lieu du niveau de l'étape (GitHub l'ignore avec l'avertissement `Unexpected input(s) 'if'`), et le chemin du fichier ne correspondait pas au nom généré par `pytest` (`Input required and not supplied: path`). Avec une matrice, il faut aussi un nom d'artefact distinct par version de Python. Corrigé en nommant le fichier et l'artefact `rapport-tests-<version>`, avec `if: always()` au niveau de l'étape.
+  - Le nom des checks obligatoires : avec une matrice, GitHub nomme les jobs `test (3.11)` et `test (3.12)`. Un check obligatoire nommé simplement `test` n'est jamais reporté et reste « Expected — Waiting for status to be reported » : la PR restait bloquée alors que tous les jobs étaient verts. Corrigé en exigeant les deux jobs de la matrice.
   - En local, `PyYAML==6.0.2` ne s'installait pas sous Python 3.14 (pas de wheel précompilé, compilation impossible sans Visual C++ Build Tools). La CI tourne sur Python 3.11 et 3.12 et n'est pas concernée.
 
 ## Jour 2 – Build, versionnement et déploiement continu
@@ -124,9 +124,116 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   L'image complète est environ 8 fois plus lourde. Elle embarque des compilateurs, des en-têtes de développement et de nombreux paquets système dont l'application n'a pas besoin à l'exécution. Une image plus légère se télécharge et se déploie plus vite, coûte moins en stockage, et réduit la surface d'attaque : moins de paquets, donc moins de vulnérabilités potentielles à corriger.
 
+  L'utilisateur est bien non root : `docker exec <conteneur> id` renvoie `uid=10001(appuser) gid=10001(appuser)`.
+
+- Publication de l'image depuis le pipeline (étape 3) :
+
+  Le workflow `.github/workflows/cd.yml` se déclenche sur un push dans `main` et sur les tags `v*.*.*`. Son job `image` :
+  - n'a que les permissions `contents: read` et `packages: write` ;
+  - installe Buildx (`docker/setup-buildx-action@v3`) et se connecte à `ghcr.io` avec le `GITHUB_TOKEN` éphémère du run, sans aucun secret stocké dans le dépôt ;
+  - calcule les tags avec `docker/metadata-action@v5` : `type=sha` (`sha-<commit>`) et `type=semver,pattern={{version}}` (`1.0.0`) ;
+  - construit et pousse l'image avec `docker/build-push-action@v6`, en passant `APP_VERSION=${{ steps.meta.outputs.version }}` en argument de build ;
+  - utilise le cache de build GitHub Actions (`cache-from: type=gha`, `cache-to: type=gha,mode=max`), qui réutilise les couches inchangées d'un run à l'autre.
+
+- Première version (étape 4) :
+
+  Le tag annoté `v1.0.0` (« Première version livrable ») a déclenché le run CD qui a publié l'image avec trois tags : `1.0.0`, `sha-c14db36` et `latest`, ce dernier étant ajouté automatiquement par `metadata-action` sur un tag semver.
+
+  **Digest de l'image 1.0.0 :** `sha256:d9a4fa2afccfb3adf51dd1b3c2178051c2a9c3e5a33c044c03c71cfcbfb2833e`
+
+  Référence immuable : `ghcr.io/lebaptoubaptiste/vincitasks-cicd@sha256:d9a4fa2afccfb3adf51dd1b3c2178051c2a9c3e5a33c044c03c71cfcbfb2833e`
+
+  **Tag ou digest ?** Un tag (`1.0.0`, `latest`) est une étiquette lisible et mobile : on peut la repousser sur une autre image, donc deux pulls du même tag peuvent donner deux contenus différents. Un digest est l'empreinte SHA-256 du contenu de l'image : il est immuable et garantit qu'on déploie exactement l'image qui a été construite et testée, octet pour octet.
+
+  Défaut constaté sur cette première version : dans le premier `cd.yml`, l'argument `APP_VERSION` n'était pas transmis au build. L'image `1.0.0` publiée répond donc `{"status":"ok","version":"dev"}`, et son build n'utilisait pas non plus le cache. Le workflow a été corrigé (`build-args` et `cache-from`/`cache-to`) : sans cette correction, le test de fumée de l'étape 6, qui vérifie la version, aurait échoué.
+
+- Environnements (étape 5) :
+
+  | Environnement | Protection | Branches autorisées |
+  |---|---|---|
+  | `recette` | aucune, déploiement automatique | `main` et tags `v*` |
+  | `production` | approbation obligatoire (reviewer : moi-même, car je suis seul sur le dépôt ; *Prevent self-review* désactivé pour la même raison) | `main` et tags `v*` |
+
+  Restreindre les branches empêche de déployer depuis une branche de travail non relue. L'approbation obligatoire impose une décision humaine explicite avant toute mise en production.
+
+- Jobs de déploiement (étape 6) :
+
+  - `.gitattributes` force les fins de ligne LF sur les `*.sh` (`*.sh text eol=lf`). Sinon, un script commité depuis Windows partirait en CRLF et échouerait sur le runner Linux.
+  - `scripts/deploy.sh` (re)lance le conteneur de l'environnement, et `scripts/smoke-test.sh` interroge `/health` jusqu'à 20 fois et échoue si la version renvoyée n'est pas celle attendue. Ils sont appelés avec `bash scripts/...`, car Git sous Windows ne conserve pas le droit d'exécution.
+  - Le job `image` expose deux sorties : `version` et `image`, la référence immuable `ghcr.io/<dépôt en minuscules>@<digest>`.
+  - `deploy-recette` (`needs: image`, `environment: recette`, permissions `contents: read` et `packages: read`) se connecte à GHCR, déploie par digest puis lance le test de fumée.
+  - `deploy-production` (`needs: [image, deploy-recette]`, `environment: production`) fait de même après approbation, puis écrit un résumé dans `$GITHUB_STEP_SUMMARY` : image, version, commit, auteur.
+
+  Déployer par digest garantit que la production reçoit exactement l'image validée en recette, même si un tag a été déplacé entre-temps. Le test de fumée vérifie la version, et pas seulement que l'application répond : on détecte aussi le déploiement d'une mauvaise image.
+
+- Déroulement complet (étape 7) :
+
+  Après la fusion d'une PR dans `main`, le run CD construit et publie l'image puis la déploie en recette. Le job `Déployer en production` s'arrête alors sur « Waiting for review: production needs approval to start deploying changes » :
+
+  ![Production en attente d'approbation](<Capture d'écran 2026-12-02 111136.png>)
+
+  L'approbation se fait dans « Review pending deployments ». Seul le reviewer désigné de l'environnement `production` peut approuver ou rejeter le déploiement :
+
+  ![Fenêtre d'approbation du déploiement](<Capture d'écran 2026-12-02 114150.png>)
+
+  Une fois approuvé, le déploiement en production s'exécute et la chaîne complète passe au vert :
+
+  ![Pipeline complet image, recette, production](<Capture d'écran 2026-12-02 114247.png>)
+
+  L'onglet Summary du run regroupe les résumés des jobs. Celui du build montre que le cache GitHub Actions fonctionne : 40 % des étapes viennent du cache et le build ne prend que 10 s.
+
+  ![Résumé du build Docker](<Capture d'écran 2026-12-02 143413.png>)
+
+  <!-- À compléter : capture du résumé « Déploiement en production » (image, version, commit, auteur) -->
+
+- Release automatique (étape 8) :
+
+  Le job `release` ne s'exécute que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après la production, avec la seule permission `contents: write`. Il crée la release GitHub avec des notes générées à partir des PR fusionnées (`gh release create --generate-notes --verify-tag`).
+
+  Le tag `v1.1.0` a déclenché la chaîne complète : image `1.1.0`, recette, approbation de la production, puis release. Le test de fumée a validé `{"status":"ok","version":"1.1.0"}` en recette et en production, et la release est publiée : https://github.com/LeBaptouBaptiste/VinciTasks-cicd/releases/tag/v1.1.0
+
+  **Pourquoi v1.1.0 est un incrément mineur :** en versionnement sémantique (MAJEUR.MINEUR.CORRECTIF), on incrémente le MINEUR quand on ajoute une fonctionnalité rétrocompatible. Le champ `priority` est une nouvelle fonctionnalité, mais il est optionnel et a une valeur par défaut (`normale`) : un client existant qui crée des tâches sans ce champ continue de fonctionner, et la réponse ne fait qu'ajouter une clé. Ce n'est pas un correctif, puisque c'est une nouvelle capacité, ni une version majeure, puisque rien ne casse.
+
+  Remarque : dans mon dépôt, le champ priorité avait déjà été fusionné (PR #2) avant le tag `v1.0.0`, il est donc déjà présent dans la 1.0.0. Entre 1.0.0 et 1.1.0, les changements portent surtout sur le pipeline de déploiement et sur la correction de `APP_VERSION`.
+
+- Retour arrière (étape 9) :
+
+  Le workflow `.github/workflows/rollback.yml` se lance à la main (`workflow_dispatch`) et prend un paramètre `version` (ex. `1.0.0`). Son job unique :
+  - cible l'environnement `production`, donc la même approbation obligatoire que pour un déploiement normal, avec les seules permissions `contents: read` et `packages: read` ;
+  - partage le groupe `concurrency: production` (`cancel-in-progress: false`) pour ne jamais exécuter deux déploiements en production en même temps ;
+  - vérifie que la version est au format `X.Y.Z` puis que l'image `ghcr.io/<dépôt>:<version>` existe. Si elle n'existe pas, le run échoue avec un message clair, sans rien toucher à la production ;
+  - résout le tag en digest (`docker inspect … RepoDigests`) et déploie par digest avec le même `scripts/deploy.sh`, puis lance le même `scripts/smoke-test.sh` avec la version demandée ;
+  - écrit un résumé dans `$GITHUB_STEP_SUMMARY` : version restaurée, image, auteur du déclenchement et heure du test de fumée réussi.
+
+  Le retour arrière ne reconstruit rien : il redéploie une image déjà publiée et testée. C'est ce qui le rend rapide et sûr.
+
+- Exercice d'incident (étape 10) :
+
+  Scénario : la version 1.1.0 en production est jugée défectueuse et je décide de revenir à 1.0.0. Run `Rollback production` n° 46889598465, heures locales (UTC+1) :
+
+  | Moment | Heure |
+  |---|---|
+  | Décision du retour arrière | ~14:15 (noté « 14h16 », arrondi : le run a été lancé avant) |
+  | Run lancé (Run workflow, version `1.0.0`) | 14:15:43 |
+  | Approbation de la production, début du job | 14:16:11 |
+  | Image vérifiée et déployée | 14:16:20 |
+  | Test de fumée réussi : `{"status":"ok","version":"1.0.0"}` | 14:16:22 |
+
+  ![Résumé du retour arrière](<Capture d'écran 2026-12-02 143300.png>)
+
+  **Temps de restauration mesuré : environ 1 minute** entre la décision et le service restauré, dont 39 s entre le lancement du run et le test de fumée réussi. Sur ces 39 s, 28 s sont de l'attente : l'approbation humaine et le démarrage du runner. Le job lui-même ne dure que 11 s.
+
+  Deux idées pour réduire ce temps :
+  1. **Garder l'image précédente prête à servir** : un déploiement bleu/vert où l'ancienne version reste en mémoire. Le retour arrière se réduit alors à basculer le trafic, sans pull ni redémarrage. Le workflow peut aussi proposer automatiquement la dernière version déployée avec succès, pour ne pas perdre de temps à la chercher.
+  2. **Accélérer la décision et l'approbation**, qui pèsent plus que le déploiement lui-même. Une alerte sur `/health` ou sur le taux d'erreurs détecte l'incident plus tôt, et une procédure écrite indique qui décide et qui approuve, avec un approbateur d'astreinte désigné. Pour aller plus loin, on peut déclencher le retour arrière automatiquement quand le test de fumée de production échoue juste après un déploiement.
+
+  Remarque sur l'image 1.0.0 : à cause du défaut de l'étape 4, l'image `1.0.0` d'origine répondait `"version":"dev"` et aurait fait échouer le test de fumée du retour arrière. Je l'ai reconstruite à partir des sources exactes du tag `v1.0.0` (`git archive v1.0.0`) avec `APP_VERSION=1.0.0`, puis repoussée sur le tag `1.0.0`. Nouveau digest : `sha256:4c764ef3b7ce4f0fe42487b3a3f4f5694614610ed9de24641072c6bca67111f0`. L'ancien `d9a4fa2a…` reste dans le registre, sans tag. **Écraser un tag déjà publié est normalement une mauvaise pratique** : quelqu'un qui a déployé `1.0.0` ne tourne plus sur la même image que celle derrière le tag, et la traçabilité est rompue. C'est justement ce que le déploiement par digest protège. En situation réelle, il aurait fallu publier une version corrective `1.0.1` et revenir sur celle-ci. Je l'ai fait ici uniquement pour que l'exercice puisse restaurer la « 1.0.0 », en documentant l'écrasement.
+
 - Difficultés rencontrées :
 
-  J'ai d'abord essayé une image de base Docker Hardened Images (`dhi.io/python:3.12-alpine-dev`) épinglée par digest. Le pull échouait avec `401 Unauthorized` alors que j'étais connecté : le digest épinglé n'existait plus dans le registre, qui répond 401 au lieu de 404 dans ce cas. Je suis revenu à `python:3.12-slim`, l'image demandée par le TP.
+  - J'ai d'abord essayé une image de base Docker Hardened Images (`dhi.io/python:3.12-alpine-dev`) épinglée par digest. Le pull échouait avec `401 Unauthorized` alors que j'étais connecté : le digest épinglé n'existait plus dans le registre, qui répond 401 au lieu de 404 dans ce cas. Je suis revenu à `python:3.12-slim`, l'image demandée par le TP.
+  - Les trois premiers runs du workflow CD ont échoué à cause d'une erreur dans le fichier workflow lui-même (« This run likely failed because of a workflow file issue »), avant tout build.
+  - La version `1.0.0` a été publiée sans `APP_VERSION` (voir l'étape 4), défaut repéré en vérifiant `/health` sur l'image publiée.
 
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
