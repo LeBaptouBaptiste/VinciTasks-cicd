@@ -1,0 +1,5 @@
+# Secrets révoqués : ils restent dans l'historique Git (non réécrit, voir RAPPORT.md, Jour 3, étape 2)
+# mais ne donnent plus accès à rien. Ne jamais ajouter ici un secret encore actif.
+
+# STORAGE_SECRET_ACCESS_KEY, app/config.py, commit 92c1d2b — révoqué le 2026-12-02
+92c1d2b93a26f7c640960a9fb887be697af3d214:app/config.py:generic-api-key:10
