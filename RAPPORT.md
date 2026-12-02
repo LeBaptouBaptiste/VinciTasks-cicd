@@ -319,7 +319,7 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   - Le secret scanning et la push protection de GitHub sont activés (Settings › Code security). GitHub analyse le dépôt avec les motifs de ses partenaires et refuse un push contenant un jeton connu, même si l'auteur n'a pas installé le hook.
 
-    <!-- À compléter : capture des réglages Secret Protection / Push protection -->
+    ![Secret Protection et Push protection activés](<Capture d'écran 2026-12-02 165734.png>)
 
 - Durcissement des workflows (étape 5) :
 
@@ -349,7 +349,23 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   Chaque mise à jour arrive sous forme de PR, qui passe donc par la CI obligatoire et la revue avant fusion.
 
-  <!-- À compléter : PR ouvertes par Dependabot (liste + capture) -->
+  Dans la minute qui suit la fusion sur `main`, Dependabot a ouvert **12 PR**, non fusionnées comme demandé :
+
+  | Écosystème | PR |
+  |---|---|
+  | pip | pytest 8.3.3 → 9.2.0, flask 3.0.3 → 3.1.3, pyyaml 6.0.2 → 6.0.4, werkzeug 3.0.3 → 3.1.9, gunicorn 22.0.0 → 27.0.1, requests 2.31.0 → 2.34.2 |
+  | github-actions | gitleaks-action 2.3.9 → 3.0.0, docker/login-action 3.7.0 → 4.8.0, docker/setup-buildx-action 3.12.0 → 4.4.1, docker/metadata-action 5.10.0 → 6.2.0, actions/checkout 4.4.0 → 7.0.1 |
+  | docker | python 3.12-slim → 3.15-slim |
+
+  ![PR ouvertes par Dependabot](<Capture d'écran 2026-12-02 164307.png>)
+
+  Observations :
+  - Chaque PR passe par la CI obligatoire (`lint`, `test (3.11)`, `test (3.12)`, `Secrets (gitleaks)`) : une mise à jour qui casse quelque chose est bloquée avant la fusion.
+  - **La PR Flask (#27) échoue** : `pip` refuse d'installer Flask 3.1.3 avec `Werkzeug==3.0.3`, toujours épinglé dans `requirements.txt` (`ResolutionImpossible`), car Flask 3.1 exige Werkzeug 3.1 ou plus. Dependabot met à jour un paquet à la fois, alors que ces deux-là doivent évoluer ensemble. Il faut les fusionner ensemble, par exemple Werkzeug (#25) puis Flask rebasée, ou les regrouper avec la clé `groups:` de `dependabot.yml`.
+  - Plusieurs PR sont des **versions majeures** : checkout v7, actions Docker v4 et v6, gitleaks-action v3, pytest 9, gunicorn 27, Python 3.15. Elles demandent de lire les notes de version, parce qu'un changement non rétrocompatible est possible. Python 3.15 est aussi en dehors de la matrice de tests (3.11 et 3.12). Pour les actions, Dependabot met bien à jour le SHA **et** le commentaire de version : l'épinglage de l'étape 5 ne fige donc pas les versions.
+  - Les mises à jour de `werkzeug` et de `requests` corrigent probablement des vulnérabilités connues. On le vérifiera avec l'analyse des dépendances (SCA) de la partie suivante.
+
+  Enfin, le premier déploiement en production après la fusion (run 46916641467) a reçu `SECRET_KEY` depuis le secret d'environnement : la valeur apparaît masquée (`SECRET_KEY: ***`) dans les journaux, et le test de fumée est passé.
 
 - Difficultés rencontrées (jour 3) :
 
