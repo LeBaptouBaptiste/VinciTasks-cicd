@@ -384,6 +384,39 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
   - Dans `sca`, Trivy s'exécute même si pip-audit a échoué (`if: success() || failure()`) : les deux avis apparaissent dans le même run.
   - Dans `image`, le SBOM est produit et archivé **même si le scan échoue**. C'est l'inventaire de ce qui a été construit, utile justement quand il y a un problème à analyser.
   - Le SARIF de Semgrep est envoyé même si l'étape précédente échoue (`if: always()`). Les résultats apparaissent dans Security › Code scanning, avec la ligne de code et l'historique de chaque alerte.
+  - Le run affiche l'avertissement « CodeQL Action v3 will be deprecated in December 2026 ». Le TP demande `upload-sarif@v3`, mais il faudra passer en v4 rapidement. Dependabot (`github-actions`) le proposera.
+
+- Contrôles obligatoires et problèmes détectés (étape 8) :
+
+  Les checks `Secrets (gitleaks)`, `bandit`, `sca` et `image` sont ajoutés aux status checks requis du ruleset de `main`, en plus de `lint`, `test (3.11)` et `test (3.12)`. `sast` reste non bloquant, comme prévu.
+
+  <!-- À compléter : capture du ruleset -->
+
+  Sur le code actuel, le workflow **échoue** comme attendu (run 46932957564, PR #30) : `secrets` ✅, `sast` ✅ (non bloquant, 6 problèmes signalés), `bandit` ❌, `sca` ❌, `image` ❌.
+
+  | Outil | Règle ou CVE | Fichier | Sévérité | Commentaire |
+  |---|---|---|---|---|
+  | Bandit | B608 `hardcoded_sql_expressions` | `app/routes.py:73` | Moyenne | Requête SQL construite par concaténation de `q` : **injection SQL** dans la recherche |
+  | Bandit | B506 `yaml_load` | `app/routes.py:81` | Moyenne | `yaml.load(..., Loader=yaml.Loader)` sur le corps de la requête : **exécution de code arbitraire** à l'import YAML |
+  | Bandit | B104 `hardcoded_bind_all_interfaces` | `wsgi.py:6` | Moyenne | Serveur de développement à l'écoute sur `0.0.0.0` (avec `debug=True` sur la même ligne) |
+  | Semgrep | `python.flask.security.injection.tainted-sql-string` | `app/routes.py:73` | Erreur (haute) | Même injection SQL. Semgrep suit la donnée de `request.args` jusqu'à la requête |
+  | Semgrep | `python.lang.security.deserialization.avoid-pyyaml-load` | `app/routes.py:81` | Erreur (haute) | Même désérialisation non sûre, avec une correction automatique proposée (`safe_load`) |
+  | Semgrep | `python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host` | `wsgi.py:6` | Avertissement | Même écoute sur `0.0.0.0` |
+  | Semgrep | `dependabot-missing-cooldown` | `.github/dependabot.yml` (×3 écosystèmes) | Avertissement | Pas de délai avant de proposer une version tout juste publiée, alors qu'une version malveillante est souvent retirée en quelques jours |
+  | pip-audit | CVE-2026-27205 | `requirements.txt` : Flask 3.0.3 | (non fournie par pip-audit) | Corrigée en 3.1.3 |
+  | pip-audit | CVE-2024-49766, CVE-2024-49767, CVE-2025-66221, CVE-2026-21860, CVE-2026-27199, CVE-2026-102598 | `requirements.txt` : Werkzeug 3.0.3 | (non fournie) | Corrigées entre 3.0.6 et 3.1.9 |
+  | pip-audit | CVE-2024-56201, CVE-2024-56326, CVE-2025-27516 | `requirements.txt` : Jinja2 3.1.4 | (non fournie) | Corrigées en 3.1.5 et 3.1.6 (contournements du bac à sable) |
+  | pip-audit | CVE-2024-35195, CVE-2024-47081, CVE-2026-25645 | `requirements.txt` : Requests 2.31.0 | (non fournie) | Corrigées entre 2.32.0 et 2.33.0 |
+  | Trivy (image) | CVE-2026-124851 | `libzstd1` 1.5.7+dfsg-1 dans l'image de base Debian 13 | **HAUTE** | Fuite d'information. Corrigée en `1.5.7+dfsg-1+deb13u1` |
+
+  pip-audit affiche « 25 known vulnerabilities in 4 packages », mais il compte certaines vulnérabilités plusieurs fois, sous leurs différents identifiants (PYSEC, GHSA). Une fois dédoublonnées, il reste **14 CVE distinctes**.
+
+  Analyse :
+  - **Bandit et Semgrep trouvent les trois mêmes failles de code.** Semgrep les classe plus haut, parce qu'il suit le flux de données depuis l'entrée utilisateur (*taint analysis*), alors que Bandit se contente de repérer un motif. Semgrep voit en plus la configuration (`dependabot.yml`), puisqu'il analyse aussi le YAML et le Dockerfile.
+  - **pip-audit est bloquant pour toute vulnérabilité connue, quelle que soit sa sévérité.** Trivy, avec ses seuils HIGH/CRITICAL, ne bloque sur aucune dépendance Python : les CVE de Flask, Werkzeug, Jinja2 et Requests y sont de sévérité moyenne ou basse. C'est pip-audit qui fait échouer `sca`. Il est plus strict que ce qu'exige la PSSI (R3 ne vise que les vulnérabilités hautes et critiques), mais c'est un choix assumé, parce que les correctifs existent.
+  - **Le scan d'image trouve ce que l'analyse du dépôt ne peut pas voir** : une bibliothèque système de l'image de base. Le code peut être sain et l'image livrée vulnérable. D'où l'exigence R5 : analyser l'image elle-même avant de la publier.
+
+  <!-- À compléter : capture de Security › Code scanning -->
 
 - Difficultés rencontrées (jour 3) :
 
