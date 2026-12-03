@@ -14,7 +14,12 @@ WORKDIR /app
 COPY --from=build /install /usr/local
 COPY app/ app/
 COPY wsgi.py .
-RUN useradd --uid 10001 --no-create-home appuser
+# Applique les correctifs de sécurité Debian publiés après l'image de base
+# (ex. CVE-2026-124851 sur libzstd1), puis nettoie les index apt
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --no-create-home appuser
 USER appuser
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"

@@ -1,0 +1,24 @@
+# Exceptions aux scans Trivy (PSSI R8 : dérogation justifiée, validée par le RSSI, 30 jours maximum)
+#
+# Format de chaque exception :
+#   - Identifiant    : la CVE ignorée (ligne non commentée ci-dessous)
+#   - Composant      : paquet et version concernés
+#   - Justification  : pourquoi le risque est acceptable et ce qui le compense
+#   - Validé par     : nom et fonction du validateur (RSSI)
+#   - Date           : date de validation
+#   - Expiration     : 30 jours maximum ; le suffixe exp: fait réapparaître l'alerte
+#                      automatiquement à cette date, sans action manuelle
+#
+# État au 2026-12-03 : aucune vulnérabilité HIGH/CRITICAL sans correctif applicable.
+# L'exception ci-dessous est FICTIVE (identifiant inexistant) et sert à démontrer le format.
+
+# Identifiant   : CVE-2099-00001 (fictive)
+# Composant     : libexemple1 1.2.3-1 (paquet système Debian de l'image de base)
+# Justification : aucun correctif publié par Debian à ce jour ; la faille concerne la
+#                 lecture de fichiers d'archive, fonction que VinciTasks n'appelle jamais
+#                 (aucune décompression de données fournies par l'utilisateur). Risque
+#                 compensé par l'exécution non root (uid 10001) et le scan hebdomadaire.
+# Validé par    : RSSI VinciTasks (fictif), ticket SEC-0042
+# Date          : 2026-12-03
+# Expiration    : 2027-01-02 (30 jours)
+CVE-2099-00001 exp:2027-01-02
