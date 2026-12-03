@@ -1,0 +1,6 @@
+10021	FAIL	(X-Content-Type-Options Header Missing) PSSI R9 : en-tête manquant, correction triviale, bloquant
+10038	FAIL	(Content Security Policy (CSP) Header Not Set) PSSI R9 : bloquant une fois corrigé, pour empêcher toute régression
+10063	WARN	(Permissions Policy Header Not Set) API JSON sans fonctionnalité navigateur : risque faible, suivi
+90004	WARN	(Cross-Origin-Resource-Policy Header Missing or Invalid) défense en profondeur, risque faible, suivi
+10049	IGNORE	(Non-Storable / Storable and Cacheable Content) informatif ; Cache-Control: no-store vérifié par tests/test_en_tetes.py
+10055	FAIL	(CSP: directive sans repli) PSSI R9 : CSP complète (base-uri, form-action, frame-ancestors), bloquant contre la régression

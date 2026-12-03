@@ -518,3 +518,90 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
     Leçons : un document peut fuiter un secret autant que le code, et l'outil local doit être à la même version que celui de la CI, sinon les résultats divergent.
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
+
+### Étape 1 – DAST avec OWASP ZAP
+
+**Intégration** (`.github/workflows/dast.yml`) :
+
+- **Déclenchement :** le workflow démarre après le workflow CD (`workflow_run`, `types: [completed]`) ou à la main (`workflow_dispatch`).
+- **Condition :** le job ne tourne que si le CD a réussi après un push sur `main` ou un tag. C'est l'application de la PSSI R9 : un test dynamique sur la version déployée en recette avant la mise en production.
+- **Recette simulée :** comme au jour 2, le job construit l'image et la démarre sur le runner (port 8000). Il attend `/health`, puis crée une tâche de test pour que `/tasks` renvoie des données.
+- **Scan :** `zap-baseline.py` cible `http://localhost:8000/tasks` avec les règles de `zap-rules.tsv` et l'option `-I`. Avec `-I`, seuls les FAIL bloquent, les WARN n'échouent pas le job.
+- **Archivage :** `zap-rapport.html` et `zap-rapport.json` sont archivés en artefact `zap-rapport-<sha>` (30 jours), même en cas d'échec (`if: always()`).
+- **Durcissement, comme au jour 3 :**
+  - `permissions: {}`, puis `contents: read` seulement ;
+  - `persist-credentials: false` et actions épinglées par SHA ;
+  - image ZAP épinglée par digest (ZAP 2.17.1) ;
+  - `timeout-minutes: 15`.
+
+**Alerte de sécurité sur le workflow lui-même :** sur la PR #35, Semgrep (pipeline du jour 3) a signalé `workflow-run-target-code-checkout`.
+
+- **Le problème :** la première version extrayait `github.event.workflow_run.head_sha`. Or un job `workflow_run` s'exécute dans le contexte privilégié du dépôt (secrets, jeton). Extraire puis construire le code désigné par l'événement déclencheur ouvre la porte à une « pwn request », si ce code venait un jour d'une source externe (PR d'un fork).
+- **Le risque réel restait faible :** le CD ne se déclenche que sur `main` et les tags, et le job n'a aucun secret. Mais cette protection dépendait d'un autre fichier.
+- **Correction :** le checkout extrait la branche par défaut et la condition exige `workflow_run.event == 'push'`. J'ai vérifié en relançant Semgrep avec la même image que la CI : l'alerte apparaît sur l'ancienne version et plus sur la nouvelle.
+- **Leçon :** le SAST protège aussi le pipeline, pas seulement l'application.
+
+**Premier scan** (run [47088148366](https://github.com/LeBaptouBaptiste/VinciTasks-cicd/actions/runs/47088148366), commit `008ce28`) : **échec**, 63 règles PASS, 1 FAIL, 3 WARN, 1 IGNORE.
+
+ZAP a aussi exploré `/`, `/robots.txt` et `/sitemap.xml`. Ce sont des pages 404 que Flask renvoie **en HTML** : les en-têtes visant le navigateur (CSP) y comptent donc aussi.
+
+| Règle | Alerte (risque ZAP) | URL | Décision | Justification (PSSI) |
+|---|---|---|---|---|
+| 10021 | X-Content-Type-Options Header Missing (Low) | `/tasks` | **FAIL** | Sans `nosniff`, un navigateur peut interpréter une réponse JSON contenant des données utilisateur comme du HTML ou du script (XSS par MIME sniffing). Correction triviale et sans effet de bord : aucune raison de tolérer l'écart en production (R9). |
+| 10038 | CSP Header Not Set (Medium) | `/`, `/robots.txt`, `/sitemap.xml` | **WARN → FAIL** | C'est le risque le plus élevé du rapport, et les pages d'erreur sont du HTML. Une API qui ne sert aucun contenu actif peut imposer `default-src 'none'`. La règle passe en FAIL une fois corrigée : toute régression bloquera le pipeline. |
+| 10063 | Permissions Policy Header Not Set (Low) | `/`, `/robots.txt`, `/sitemap.xml` | **WARN** | Limite l'accès aux API du navigateur (caméra, géolocalisation…). VinciTasks n'est pas consommée comme page web : risque faible, laissé visible dans le rapport sans bloquer. |
+| 90004 | Cross-Origin-Resource-Policy Missing (Low) | `/tasks` | **WARN** | Défense en profondeur contre les fuites inter-origines (type Spectre). Risque faible pour une API JSON : suivi, non bloquant. |
+| 10049 | Storable and Cacheable Content (Informational) | toutes | **IGNORE** | Alerte informative, pas une vulnérabilité. Le vrai risque (données de tâches gardées par un cache partagé) est traité par `Cache-Control: no-store` (étape 2), vérifié par un test unitaire, plus fiable qu'une alerte ZAP. |
+
+Règle générale retenue :
+
+- **FAIL :** ce que la PSSI interdit en production et qui se corrige sans risque.
+- **WARN :** les durcissements de faible risque, visibles dans le rapport.
+- **IGNORE :** l'informatif, à condition qu'un autre contrôle couvre le risque.
+
+### Étape 2 – Corriger et protéger (en-têtes de sécurité)
+
+**Démarche TDD**, comme au jour 3.
+
+1. **Test d'abord.** `tests/test_en_tetes.py` vérifie 5 en-têtes sur 7 requêtes : `/health`, `/tasks` en GET et POST, une tâche introuvable (404 de l'API), `/` et `/robots.txt` (404 HTML de Flask, les pages que ZAP a scannées) et une création invalide (400). Il couvre ainsi succès, erreurs applicatives et erreurs du framework. Sur le code de départ : **35 échecs sur 35** (7 requêtes × 5 en-têtes).
+2. **Correction ensuite.** Une fonction `@app.after_request` dans `app/__init__.py` ajoute les en-têtes à **toutes** les réponses, y compris les 404 et 405 générées par Flask :
+
+| En-tête | Valeur | Alerte ZAP |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | 10021 |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` | 10038, 10055 |
+| `Cache-Control` | `no-store` | 10049 (données de tâches jamais gardées en cache) |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | 10063 |
+| `Cross-Origin-Resource-Policy` | `same-origin` | 90004 |
+
+Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisaient pour supprimer le bruit du rapport.
+
+3. **Résultat :** 57 tests au vert, dont les 35 nouveaux.
+
+**Scan local avant la PR**, même image ZAP épinglée, application démarrée sur un réseau Docker dédié :
+
+- **Premier passage :** 0 FAIL, mais une nouvelle alerte WARN 10055 « CSP: Failure to Define Directive with No Fallback ». Les directives `frame-ancestors`, `base-uri` et `form-action` n'héritent pas de `default-src` : une CSP limitée à `default-src 'none'` laisse donc ces trois portes ouvertes.
+- **Correction :** CSP complétée et test mis à jour. La règle 10055 a été ajoutée en **FAIL** dans `zap-rules.tsv`.
+- **Second passage :** **0 FAIL, 0 WARN**, 67 règles PASS. Seule reste l'alerte 10049, ignorée et justifiée à l'étape 1.
+
+**Le test de non-régression du DAST** est `tests/test_en_tetes.py`.
+
+- **Il est exécuté par la CI** (jobs `test (3.11)` et `test (3.12)`, obligatoires pour fusionner).
+- **Il détecte la suppression d'un en-tête dès la PR,** en quelques secondes. Sans lui, il faudrait attendre le scan ZAP après le déploiement en recette.
+- **ZAP reste le contrôle de bout en bout :** il voit la réponse réelle du serveur, après gunicorn et un éventuel proxy.
+
+### Étape 3 – IAST pédagogique
+
+<!-- Personne B -->
+
+### Étape 4 – Performance du pipeline
+
+<!-- Personne B -->
+
+### Étape 5 – Indicateurs DORA et SLO
+
+<!-- À deux -->
+
+### Étape 6 – Analyse de cause d'un échec
+
+<!-- À deux -->
