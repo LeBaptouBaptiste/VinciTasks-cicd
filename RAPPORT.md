@@ -543,4 +543,29 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
 ### Étape 6 – Analyse de cause d'un échec
 
-<!-- À deux -->
+Échec choisi : **la PR #16 (sécurité du pipeline, jour 3A) bloquée par gitleaks** le 2 décembre.
+
+1. **Symptôme**
+   - Workflow `Sécurité`, job `Secrets (gitleaks)`, étape `gitleaks/gitleaks-action`, sur la PR #16, après le commit `3ec8490`.
+   - Message dans le log : `🛑 Leaks detected, see job summary for details`. Le résumé du job indique la règle `aws-access-token`, le commit `3ec8490`, le fichier `RAPPORT.md` et la ligne `250`. Le job est requis par le ruleset de `main`, donc la fusion est bloquée.
+
+   ![Résumé du job gitleaks en échec sur la PR #16](<Capture d'écran 2026-12-03 gitleaks-echec-pr16.png>)
+
+2. **Composant défaillant** : l'**outil**, et plus précisément sa **configuration**. Le code de l'application n'est pas en cause. Le même outil, gitleaks, tourne à deux endroits (hook pre-commit en local, `gitleaks-action` en CI) avec deux versions différentes, donc deux jeux de règles différents.
+
+3. **Cinq pourquoi**
+   1. *Pourquoi la PR est-elle bloquée ?* Le job requis `Secrets (gitleaks)` a trouvé un identifiant de clé AWS (`AKIA…`) dans `RAPPORT.md`.
+   2. *Pourquoi cet identifiant était-il dans le rapport ?* Il y avait été recopié pour expliquer que gitleaks **ne le détectait pas** dans `app/config.py`.
+   3. *Pourquoi pensait-on que gitleaks ne le détectait pas ?* Le gitleaks local, 8.30.1 via le pre-commit, ne le signalait pas. Le hook a donc laissé passer le commit sans alerte.
+   4. *Pourquoi la CI le détecte-t-elle alors ?* `gitleaks-action` v2.3.9 télécharge **sa propre version par défaut, 8.24.3**. Sa règle `aws-access-token` accepte `[A-Z0-9]{16}` après `AKIA`, alors que la 8.30.1 n'accepte que l'alphabet base32 (`A-Z`, `2-7`). La valeur, qui se termine par `0001`, n'est détectée que par la 8.24.3.
+   5. *Pourquoi les deux versions ont-elles pu diverger sans que personne ne le voie ?* La version de gitleaks est définie à deux endroits indépendants : `rev:` dans `.pre-commit-config.yaml`, et la version implicite de l'action dans `security.yml`. **Aucune source unique ni aucune vérification ne les relie.**
+
+   **Cause principale** : une configuration d'outillage non alignée entre le poste du développeur et la CI. Le contrôle local donnait une fausse assurance (« pas détecté »), et on a pris une décision sur cette base. Cause secondaire : une mauvaise pratique, citer une valeur sensible dans la documentation, même révoquée.
+
+4. **Correction et contrôle ajouté**
+   - *Correction appliquée* (commit `f5d15c4`) : valeur masquée dans le rapport (`AKIA…`), empreintes du secret révoqué ajoutées à `.gitleaksignore`, puis scan complet de l'historique vérifié en 8.24.3 et en 8.30.1 (`no leaks found`).
+   - *Contrôle ajouté* (cette branche), pour que la cause principale ne se reproduise pas :
+     - `security.yml` fixe la version de la CI (`GITLEAKS_VERSION: "8.30.1"`, variable lue par `gitleaks-action`). La CI et le pre-commit appliquent donc les **mêmes règles**.
+     - Une étape du job `Secrets (gitleaks)` vérifie que le `rev:` de `.pre-commit-config.yaml` est égal à `GITLEAKS_VERSION`. Si une mise à jour (Dependabot, ou une modification manuelle) change l'un sans l'autre, le job échoue tout de suite avec un message explicite, **avant** que la divergence produise un faux sentiment de sécurité. Vérifié en local : `v8.30.1` → OK, `v8.24.3` → échec.
+     - Bonne pratique, à respecter par la relecture plutôt que par un outil : ne jamais recopier une valeur de secret dans un document, même révoquée ou partielle. Seul son emplacement (fichier, ligne, commit) est cité.
+   - *Choix de la 8.30.1 plutôt que de la 8.24.3* : la règle base32 de la version récente correspond au vrai format des identifiants AWS. Elle ne perd donc aucune vraie clé, et elle évite les faux positifs sur des valeurs qui n'en sont pas, comme notre identifiant fictif.
