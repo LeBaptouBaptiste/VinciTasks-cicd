@@ -690,7 +690,86 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 
 ### Étape 5 – Indicateurs DORA et SLO
 
-<!-- À deux -->
+**Script fourni**, lancé le 03/12/2026 (`python scripts/dora.py --jours 7`) :
+
+```
+=== Indicateurs DORA sur 7 jours ===
+Fréquence de déploiement : 10, soit 1.43 par jour
+Délai de mise en production : médiane 4.25 min
+Taux d'échec des changements : 50 % (1 rollback(s))
+Temps de restauration (rollback) : médiane 0.7 min
+
+=== Performance de la CI (76 exécutions) ===
+Durée médiane : 0.5 min, p95 : 0.7 min
+Taux de succès : 76 %
+SLO 95 % des CI < 10 min : respecté
+```
+
+**Hypothèses du script fourni et limites**
+
+| Indicateur | Ce que le script compte | Problème |
+|---|---|---|
+| Déploiement | Un run `cd.yml` réussi | Un run réussi n'est pas forcément un déploiement en production, et `cd.yml` part sur `main` et sur les tags : un même commit peut compter deux fois. Résultat : 10 au lieu de 8 déploiements réels. |
+| Échec de changement | Un run `cd.yml` en échec, plus chaque rollback | Les 8 runs en échec se répartissent en 4 approbations de production refusées et 4 échecs en build ou en recette. Aucun n'a touché la production : c'est le contrôle qui a fonctionné. Le seul vrai échec est la version annulée par le rollback. Les rollbacks s'ajoutent au numérateur sans figurer au dénominateur, et un hotfix sans rollback n'est pas vu. |
+| Délai | Date du commiter du `headSha` → fin du run CD | La date du commiter change à chaque rebase. Sur un merge, c'est l'heure de fusion : le temps de revue disparaît. |
+| Restauration | Durée du workflow `rollback.yml` | 42 s de machine. La version fautive est pourtant restée en ligne 2,6 h : la détection et la décision ne sont pas comptées. |
+| CI, SLO | `updatedAt - createdAt` | Inclut l'attente d'un runner, et un re-run allonge la durée. Le seuil de 10 min est 20 fois la médiane : il ne détecterait aucune dégradation réaliste. |
+
+**Script revu** (`scripts/dora.py`, même commande, option `--json` pour l'archivage) :
+
+- déploiement = déploiement réussi sur l'environnement GitHub `production` (API Deployments), une fois par commit ;
+- changement en échec = déploiement en production en échec ou annulé par un rollback ; les approbations refusées (`waiting` → `failure` sans démarrage) et les échecs avant production sont comptés à part ;
+- délai = premier commit de la PR → mise en production, découpé en revue, livraison et attente d'approbation ;
+- restauration = mise en ligne de la version fautive → fin du déploiement qui rétablit le service ;
+- CI = durée de la dernière tentative sans la file d'attente, SLO avec budget d'erreur, niveau DORA de chaque indicateur (repères State of DevOps 2023), durée de chaque workflow.
+
+```
+Période : 2026-11-26T11:06+00:00 -> 2026-12-03T11:06+00:00 (7 jours)
+
+INDICATEURS DORA                                  niveau
+Fréquence de déploiement              1.14/jour   élite    8 déploiement(s) en production
+Délai de mise en production             9.0 min   élite    médiane, p90 59.6 min
+  revue (1er commit -> fusion)          3.8 min
+  livraison (fusion -> prod)            3.4 min
+  dont attente d'approbation            2.1 min
+Taux d'échec des changements               12 %   moyen    1/8 changement(s), 1 rollback(s)
+Temps de restauration                     2.6 h   élevé    médiane, job de rollback seul 42 s
+
+CD
+Exécutions                                   19
+Échecs interceptés avant prod                 4   build ou recette en échec, production intacte
+Approbations refusées                         4   production non modifiée
+
+CI
+Exécutions                                   76   1 relancée(s)
+Taux de succès                             84 %
+Durée                                      29 s   médiane, p95 44 s
+SLO 95 % des CI < 10 min               respecté   0 run(s) hors seuil, budget 3
+
+DURÉE PAR WORKFLOW                    runs   succès   médiane       p95
+CD                                      19     58 %   2.7 min    16.4 h
+CI                                      76     84 %      29 s      44 s
+DAST                                     2     50 %   1.3 min   1.4 min
+Rollback production                      1    100 %      42 s      42 s
+Sécurité                                43     79 %      40 s   3.5 min
+Durée de la dernière tentative ; le CD inclut l'attente d'approbation.
+```
+
+| Indicateur | Script fourni | Script revu |
+|---|---|---|
+| Déploiements | 10 | 8 |
+| Délai médian | 4,25 min | 9 min (revue 3,8, livraison 3,4) |
+| Taux d'échec | 50 % | 12 % (1 sur 8) |
+| Restauration | 42 s | 2,6 h |
+
+Le script fourni donnait un taux d'échec quatre fois trop élevé et un temps de restauration 200 fois trop court. Le p95 du CD (16,4 h) vient d'une approbation restée en attente pendant la nuit, pas d'un pipeline lent.
+
+**Limites restantes et suite pour une vraie équipe**
+
+- Sur 7 jours et 8 changements, un seul incident fait passer le taux d'échec de « élite » à « moyen » : il faut une fenêtre de 30 à 90 jours.
+- Un incident corrigé par un nouveau commit, sans rollback, n'est toujours pas détecté. Il faudrait relier les déploiements à des tickets d'incident.
+- La restauration part de la mise en ligne, faute d'alerte. Avec une supervision, elle partirait de l'alerte.
+- SLO de CI à resserrer : 95 % des CI en moins de 2 min, et un SLO sur le CD hors attente d'approbation.
 
 ### Étape 6 – Analyse de cause d'un échec
 

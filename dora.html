@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indicateurs DORA, LeBaptouBaptiste/VinciTasks-cicd</title>
+<style>
+body { margin: 0; background: #fff; color: #111;
+  font: 16px/1.55 Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif; }
+main { max-width: 46rem; margin: 3rem auto; padding: 0 1.5rem; }
+h1 { font-size: 1.6rem; font-weight: normal; margin: 0 0 .25rem; }
+h2 { font-size: 1.1rem; margin: 2.5rem 0 .5rem; }
+p { margin: .5rem 0; }
+.source { margin-bottom: 2rem; }
+table { width: 100%; border-collapse: collapse; margin: .75rem 0;
+  border-top: 2px solid #111; border-bottom: 2px solid #111;
+  font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .35rem .6rem .35rem 0; }
+thead th { border-bottom: 1px solid #111; font-weight: normal; font-style: italic; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+.ecart { color: #a01c0f; }
+ol { padding-left: 1.4rem; }
+li { margin: .2rem 0; }
+@media print { main { margin: 0 auto; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Indicateurs DORA du pipeline</h1>
+<p class="source">LeBaptouBaptiste/VinciTasks-cicd, du 2026-11-26 au 2026-12-03
+(7 jours).</p>
+
+<h2>1. Indicateurs DORA</h2>
+<table>
+<thead><tr><th>Indicateur</th><th class="n">Valeur</th><th>Niveau</th><th>Détail</th></tr></thead>
+<tbody><tr><td>Fréquence de déploiement</td><td class="n">1,29 / jour</td><td>élite</td><td>9 déploiements sur « production »</td></tr><tr><td>Délai de mise en production</td><td class="n">12,1 min</td><td>élite</td><td>p90 59,6 min ; revue 4,0 min, livraison 4,0 min</td></tr><tr><td>Taux d&#x27;échec des changements</td><td class="n">11 %</td><td>moyen</td><td>1 sur 9</td></tr><tr><td>Temps de restauration</td><td class="n">2,6 h</td><td>élevé</td><td>rollbacks : 1 ; job seul : 42 s</td></tr></tbody>
+</table>
+<p>Niveaux selon les repères du rapport State of DevOps 2023.</p>
+
+<h2>2. Pipeline</h2>
+<table><tbody><tr><td>Exécutions du déploiement</td><td class="n">20</td><td></td></tr><tr><td>Échecs avant la production</td><td class="n">4</td><td>production intacte</td></tr><tr><td>Approbations refusées</td><td class="n">4</td><td>production intacte</td></tr><tr><td>Attente d&#x27;approbation</td><td class="n">2,7 min</td><td>médiane</td></tr><tr><td>Exécutions de la CI</td><td class="n">86</td><td>relancées : 1</td></tr><tr><td>Succès de la CI</td><td class="n">86 %</td><td></td></tr><tr><td>Durée de la CI</td><td class="n">29 s</td><td>médiane ; p95 43 s</td></tr></tbody></table>
+<p>SLO de la CI (95 % des CI &lt; 10 min) : respecté, 0 exécution(s) au-dessus du seuil pour un budget de 4.</p>
+
+<h2>3. Durée par workflow</h2>
+<table>
+<thead><tr><th>Workflow</th><th class="n">Exécutions</th><th class="n">Succès</th>
+<th class="n">Médiane</th><th class="n">p95</th></tr></thead>
+<tbody><tr><td>CD</td><td class='n'>20</td><td class='n'>60 %</td><td class='n'>3,3 min</td><td class='n'>14,7 h</td></tr><tr><td>CI</td><td class='n'>86</td><td class='n'>86 %</td><td class='n'>29 s</td><td class='n'>43 s</td></tr><tr><td>DAST</td><td class='n'>4</td><td class='n'>75 %</td><td class='n'>1,4 min</td><td class='n'>1,6 min</td></tr><tr><td>Rollback production</td><td class='n'>1</td><td class='n'>100 %</td><td class='n'>42 s</td><td class='n'>42 s</td></tr><tr><td>Sécurité</td><td class='n'>54</td><td class='n'>83 %</td><td class='n'>41 s</td><td class='n'>3,5 min</td></tr></tbody>
+</table>
+<p>Durée de la dernière tentative, file d'attente exclue. Quand l'environnement exige
+une approbation, la durée du workflow de déploiement inclut l'attente.</p>
+
+<h2>4. Définitions</h2>
+<ol><li>Déploiement : déploiement réussi sur l&#x27;environnement « production », compté une fois par commit (un push et un tag qui déploient le même commit ne comptent qu&#x27;une fois).</li><li>Rollback : déploiement sur « production » lancé par rollback.yml.</li><li>Changement en échec : déploiement sur « production » en échec ou annulé par un rollback. Une approbation refusée n&#x27;en est pas un : le déploiement n&#x27;a jamais démarré.</li><li>Restauration : de la mise en ligne de la version fautive à la fin du déploiement réussi suivant.</li><li>Délai de mise en production : du premier commit de la PR à la fin du déploiement, découpé en revue (jusqu&#x27;à la fusion) et livraison. Sans PR, depuis la date d&#x27;auteur du commit déployé.</li><li>Échec intercepté : exécution de cd.yml en échec sans aucun déploiement sur « production ».</li><li>Exclus : exécutions annulées, branches correspondant à ^test/.</li></ol>
+</main>
+</body>
+</html>
