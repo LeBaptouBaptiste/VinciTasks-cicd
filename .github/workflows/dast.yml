@@ -32,11 +32,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Construire et démarrer l'application (recette simulée)
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Construire l'image (cache des couches)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          load: true
+          tags: vincitasks:dast
+          cache-from: type=gha,scope=dast
+          cache-to: type=gha,mode=max,scope=dast
+
+      - name: Démarrer l'application (recette simulée)
         run: |
-          docker build -t vincitasks:dast .
           docker run -d --name vincitasks-dast -p 8000:8000 vincitasks:dast
-          for i in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             curl -fsS http://localhost:8000/health && exit 0
             sleep 2
           done

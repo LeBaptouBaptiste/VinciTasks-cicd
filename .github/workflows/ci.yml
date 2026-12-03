@@ -3,6 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+    # Un commit qui ne touche que la documentation ne relance pas la CI sur main.
+    # Pas de filtre sur pull_request : les checks y sont obligatoires (ruleset),
+    # une PR de documentation resterait bloquée en « Expected »
+    paths-ignore:
+      - "**.md"
+      - "**.png"
+      - "docs/**"
   pull_request:
     branches: [main]
 
@@ -17,6 +24,8 @@ jobs:
   test:
     needs: lint
     runs-on: ubuntu-latest
+    # Durée normale : ~15 s ; au-delà, le job est bloqué (6 h par défaut)
+    timeout-minutes: 10
     permissions:
       contents: read
     strategy:
@@ -41,6 +50,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

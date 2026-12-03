@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
+    # Un commit de documentation ne change pas l'image : pas de build, pas de
+    # déploiement, pas d'approbation de production, pas de DAST (qui suit le CD).
+    # GitHub n'applique pas les filtres de chemins aux tags : une release part toujours
+    paths-ignore:
+      - "**.md"
+      - "**.png"
+      - "docs/**"
 
 # Aucun droit par défaut : chaque job déclare ce dont il a besoin
 permissions: {}
@@ -12,6 +19,7 @@ jobs:
   image:
     name: Construire et publier l'image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -57,6 +65,7 @@ jobs:
     needs: image
     runs-on: ubuntu-latest
     environment: recette
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
@@ -82,6 +91,8 @@ jobs:
     needs: [image, deploy-recette]
     runs-on: ubuntu-latest
     environment: production
+    # Le délai ne court qu'après l'approbation : l'attente du valideur n'est pas comptée
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
@@ -121,6 +132,7 @@ jobs:
     needs: deploy-production
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:

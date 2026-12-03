@@ -21,6 +21,8 @@ jobs:
     name: Retour arrière en production
     runs-on: ubuntu-latest
     environment: production
+    # Un retour arrière dure ~40 s ; un job bloqué doit échouer vite pour qu'on réagisse
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
