@@ -586,6 +586,14 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 - **Correction :** CSP complétée et test mis à jour. La règle 10055 a été ajoutée en **FAIL** dans `zap-rules.tsv`.
 - **Second passage :** **0 FAIL, 0 WARN**, 67 règles PASS. Seule reste l'alerte 10049, ignorée et justifiée à l'étape 1.
 
+**Scan relancé après fusion** (PR #36, run [47091416764](https://github.com/LeBaptouBaptiste/VinciTasks-cicd/actions/runs/47091416764), commit `40d1511`).
+
+- Le run se déclenche automatiquement après le CD (recette puis production approuvée).
+- **Résultat : succès en 1 min 21 s**, avec **0 FAIL, 0 WARN, 67 règles PASS**. Seule reste l'alerte 10049, ignorée et justifiée.
+- Le rapport est archivé dans l'artefact `zap-rapport-40d1511…`.
+
+![Run DAST au vert après correction](<Capture d'écran 2026-12-03 120115.png>)
+
 **Le test de non-régression du DAST** est `tests/test_en_tetes.py`.
 
 - **Il est exécuté par la CI** (jobs `test (3.11)` et `test (3.12)`, obligatoires pour fusionner).
