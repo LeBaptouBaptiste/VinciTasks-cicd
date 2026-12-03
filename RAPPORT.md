@@ -632,7 +632,61 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 
 ### Étape 4 – Performance du pipeline
 
-<!-- Personne B -->
+**Mesure avant** : dernières exécutions réussies du 3 décembre, avant la PR #40. Pour le CD, je compte la durée des jobs sans l'attente de l'approbation de production.
+
+| Workflow | Durée avant | Étape la plus longue |
+|---|---|---|
+| CI | 26 s (25 à 35 s) | `test` ~12 s (lint 6 s puis tests) |
+| Sécurité | ~42 s (39 à 49 s) | job `image` 45 s, dont `docker build` 17 s |
+| CD | ~1 min 4 s de jobs (image 29 à 38 s, recette 13 s, production 13 s) | construction et publication de l'image |
+| DAST | 81 s | scan ZAP 48 s (dont le téléchargement de l'image ZAP), `docker build` 14 s |
+
+**Constat principal :** le pipeline n'est pas lent par ses jobs, mais parce qu'il tourne **pour rien**.
+
+- Avant la PR #40, chaque fusion sur `main` déclenchait toute la chaîne, même pour une simple modification du rapport :
+  - CI et Sécurité ;
+  - CD : build, push, recette, puis **demande d'approbation de production** ;
+  - DAST.
+- Le 3 décembre, au moins **5 exécutions du CD** sont restées en attente d'approbation pour des PR de documentation, et il a fallu les annuler à la main.
+
+`concurrency` était déjà en place sur la CI et la Sécurité (jour 3), il n'est donc pas compté ici.
+
+**Optimisations appliquées** (PR #40)
+
+1. **`paths-ignore` sur `push`** (`**.md`, `**.png`, `docs/**`), dans CI, Sécurité et CD.
+   - Un commit de documentation ne déclenche plus ni build, ni déploiement, ni approbation, ni DAST, puisque le DAST suit le CD.
+   - Le filtre n'est **volontairement pas** appliqué à `pull_request` : les 7 checks sont obligatoires dans le ruleset. Une PR qui ne touche que la documentation n'obtiendrait jamais ses checks et resterait bloquée en « Expected ».
+   - GitHub n'applique pas les filtres de chemins aux tags : une release part toujours.
+   - Si un commit mélange code et documentation, tout le pipeline tourne.
+2. **Cache des couches Docker** (`cache-from` / `cache-to: type=gha`) dans le job `image` de la Sécurité et dans le DAST, comme dans le CD depuis le jour 2.
+   - Chaque workflow a son propre `scope`.
+   - **Le scan planifié du lundi construit sans cache** (`no-cache`). Sinon il réutiliserait une couche `apt-get upgrade` ancienne et ne verrait pas les nouveaux correctifs Debian, ce qui est précisément son rôle.
+3. **`timeout-minutes` sur chaque job** : 5 à 15 min, au lieu de 6 h par défaut, rollback compris.
+   - Aucun gain de vitesse en fonctionnement normal.
+   - Un job bloqué (registre injoignable, conteneur qui ne démarre pas) échoue vite au lieu d'occuper un runner pendant 6 h.
+   - En production, le délai ne court qu'après l'approbation.
+
+**Mesure après** : runs 47107196217 (Sécurité) et 47107202515 (DAST), lancés à la main sur `main` une fois le cache rempli.
+
+- **Pourquoi lancer à la main :** le cache d'une PR n'est lisible que par cette PR.
+- **Pourquoi un deuxième run :** le premier run du DAST avec cache (47104254066) devait remplir le cache. Il a duré 17 s pour la construction, plus lent qu'avant à cause de l'export du cache.
+
+| Workflow | Durée avant | Optimisation | Durée après |
+|---|---|---|---|
+| CI | 26 s | `paths-ignore` (push), `timeout-minutes` | 30 s sur un commit de code (inchangé, écart de runner) ; **aucune exécution** sur un commit de documentation |
+| Sécurité | ~42 s (`docker build` 17 s) | cache des couches `type=gha`, `paths-ignore` (push), `timeout-minutes` | 46 s ; **`docker build` 5 s** (−70 %) ; aucune exécution sur un commit de documentation |
+| CD | ~1 min 4 s de jobs + approbation manuelle | `paths-ignore` (push), `timeout-minutes` | 1 min 4 s sur un commit de code ; **aucune exécution ni approbation** sur un commit de documentation |
+| DAST | 81 s (`docker build` 14 s) | cache des couches `type=gha`, `timeout-minutes` | 86 s ; **construction 6 s** (−57 %) ; aucune exécution sur un commit de documentation, puisque le CD ne tourne pas |
+
+**Analyse honnête :**
+
+- **Le cache Docker est réel mais limité.** Il fait gagner 8 à 12 s de construction par workflow. La durée totale ne baisse presque pas, pour deux raisons :
+  - les jobs tournent en parallèle et le plus long fixe la durée (Semgrep 36 s, qui démarre un conteneur) ;
+  - la durée d'un même job varie de ±10 s d'un runner à l'autre (bandit 8 s puis 21 s).
+- **L'optimisation qui compte est `paths-ignore`.** Pour une fusion de documentation, on passe d'environ 4 min de runner (CI 26 s + Sécurité 42 s + CD 64 s + DAST 81 s) et d'une intervention humaine (l'approbation) à **zéro**.
+- **Prochaines étapes :**
+  - **Mettre en cache l'image ZAP.** Son téléchargement (~1,5 Go) occupe l'essentiel des ~50 s du scan.
+  - **Déplacer les couches `apt-get upgrade` et `useradd` avant les `COPY` dans le `Dockerfile`.** Elles seraient alors mises en cache entre deux commits de code. Il faut garder le `no-cache` planifié pour ne pas figer des paquets vulnérables.
 
 ### Étape 5 – Indicateurs DORA et SLO
 
