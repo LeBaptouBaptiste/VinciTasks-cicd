@@ -545,6 +545,8 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
 **Premier scan** (run [47088148366](https://github.com/LeBaptouBaptiste/VinciTasks-cicd/actions/runs/47088148366), commit `008ce28`) : **échec**, 63 règles PASS, 1 FAIL, 3 WARN, 1 IGNORE.
 
+![Run DAST en échec sur la règle 10021](<Capture d'écran 2026-12-03 120347.png>)
+
 ZAP a aussi exploré `/`, `/robots.txt` et `/sitemap.xml`. Ce sont des pages 404 que Flask renvoie **en HTML** : les en-têtes visant le navigateur (CSP) y comptent donc aussi.
 
 | Règle | Alerte (risque ZAP) | URL | Décision | Justification (PSSI) |
@@ -585,6 +587,14 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 - **Premier passage :** 0 FAIL, mais une nouvelle alerte WARN 10055 « CSP: Failure to Define Directive with No Fallback ». Les directives `frame-ancestors`, `base-uri` et `form-action` n'héritent pas de `default-src` : une CSP limitée à `default-src 'none'` laisse donc ces trois portes ouvertes.
 - **Correction :** CSP complétée et test mis à jour. La règle 10055 a été ajoutée en **FAIL** dans `zap-rules.tsv`.
 - **Second passage :** **0 FAIL, 0 WARN**, 67 règles PASS. Seule reste l'alerte 10049, ignorée et justifiée à l'étape 1.
+
+**Scan relancé après fusion** (PR #36, run [47091416764](https://github.com/LeBaptouBaptiste/VinciTasks-cicd/actions/runs/47091416764), commit `40d1511`).
+
+- Le run se déclenche automatiquement après le CD (recette puis production approuvée).
+- **Résultat : succès en 1 min 21 s**, avec **0 FAIL, 0 WARN, 67 règles PASS**. Seule reste l'alerte 10049, ignorée et justifiée.
+- Le rapport est archivé dans l'artefact `zap-rapport-40d1511…`.
+
+![Run DAST au vert après correction](<Capture d'écran 2026-12-03 120115.png>)
 
 **Le test de non-régression du DAST** est `tests/test_en_tetes.py`.
 
