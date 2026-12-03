@@ -520,3 +520,27 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
     Leçons : un document peut fuiter un secret autant que le code, et l'outil local doit être à la même version que celui de la CI, sinon les résultats divergent.
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
+
+### Étape 1 – DAST avec OWASP ZAP
+
+<!-- Personne A -->
+
+### Étape 2 – Corriger et protéger (en-têtes de sécurité)
+
+<!-- Personne A -->
+
+### Étape 3 – IAST pédagogique
+
+<!-- Personne B -->
+
+### Étape 4 – Performance du pipeline
+
+<!-- Personne B -->
+
+### Étape 5 – Indicateurs DORA et SLO
+
+<!-- À deux -->
+
+### Étape 6 – Analyse de cause d'un échec
+
+<!-- À deux -->
