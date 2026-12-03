@@ -13,18 +13,23 @@ permissions: {}
 jobs:
   zap:
     name: Scan ZAP baseline
-    # Uniquement si le CD a réussi (ou lancement manuel)
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Uniquement si le CD a réussi après un push (main ou tag), ou lancement manuel
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     # Un scan bloqué ne doit pas occuper un runner pendant 6 h (valeur par défaut)
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
+      # Pas de ref: github.event.workflow_run.head_sha : on extrait la branche par défaut
+      # (code déjà relu et fusionné), jamais le code d'une source externe, car un job
+      # workflow_run s'exécute dans le contexte privilégié du dépôt (alerte Semgrep
+      # workflow-run-target-code-checkout, « pwn request »)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Après le CD : scanner exactement le commit qui vient d'être déployé
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - name: Construire et démarrer l'application (recette simulée)
@@ -56,7 +61,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zap-rapport-${{ github.event.workflow_run.head_sha || github.sha }}
+          name: zap-rapport-${{ github.sha }}
           path: |
             zap-rapport.html
             zap-rapport.json
