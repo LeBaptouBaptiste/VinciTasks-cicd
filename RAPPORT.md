@@ -594,7 +594,33 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 
 ### Étape 3 – IAST pédagogique
 
-<!-- Personne B -->
+- Comment `tests/test_iast.py` détecte une injection :
+  - **Puits instrumenté** : `monkeypatch` remplace `routes.get_db` par une `SondeConnexion` qui intercepte chaque appel à `execute()` avant de le transmettre à SQLite.
+  - **Marqueur** : les tests fonctionnels envoient la valeur `ZZTAINTZZ` dans le corps JSON, la chaîne de requête et le YAML importé.
+  - **Flux** : si le marqueur apparaît dans le **texte SQL** lui-même, l'entrée a traversé la route jusqu'à la base sans paramétrage, et la sonde lève une alerte. Dans les paramètres liés (`?`), le marqueur reste une valeur et n'est pas signalé.
+  - C'est de l'IAST : la sonde observe l'application **pendant son exécution réelle**, au lieu de lire le code (SAST) ou d'attaquer de l'extérieur (DAST).
+
+- Preuve d'échec sur le code de départ (commit `92c1d2b`, `git switch --detach 92c1d2b` puis copie du test) : la recherche concatène la saisie dans le SQL, et la sonde la voit.
+  ```
+  tests/test_iast.py::...[post-/tasks-corps0] PASSED
+  tests/test_iast.py::...[get-/tasks/search?q=ZZTAINTZZ-None] FAILED
+  tests/test_iast.py::...[post-/tasks/import-- ZZTAINTZZ\n] PASSED
+
+  E       AssertionError: Entrée non paramétrée détectée dans : ["SELECT * FROM tasks WHERE title LIKE '%ZZTAINTZZ%'"]
+  ======================== 1 failed, 2 passed in 0.66s ========================
+  ```
+
+- Preuve de succès sur le code corrigé du jour 3 (`main`, requête paramétrée `LIKE ?`) :
+
+  ![Test IAST au vert sur le code corrigé](<Capture d'écran 2026-12-03 iast-succes.png>)
+
+- Failles de VinciTasks que ce test **ne peut pas** détecter :
+  - **Désérialisation YAML dangereuse** (`yaml.load(..., Loader=yaml.Loader)` dans le code de départ). Sur ce code, le cas `/tasks/import` **passe** alors que la faille est présente. La sonde ne surveille qu'un seul puits, `execute()`, et pas `yaml.load`, `eval` ou `subprocess`.
+  - **Secrets dans le code et configuration dangereuse** (`SECRET_KEY` en dur, serveur de développement, mode debug). Ce sont des valeurs statiques, pas un flux de données entrant : aucun marqueur ne peut les traverser.
+  - **En-têtes de sécurité absents** et autres problèmes de la réponse HTTP. Le test regarde ce que l'application envoie à la base, pas ce qu'elle renvoie au client : c'est le rôle du DAST (étapes 1 et 2).
+  - **Contrôle d'accès** : l'API n'a pas d'authentification, et n'importe qui peut lire ou terminer n'importe quelle tâche. Ce n'est pas une donnée qui atteint un puits, c'est une vérification qui manque : rien à intercepter.
+  - **Dépendances et image vulnérables** (CVE de Flask, Werkzeug, PyYAML, image de base). Elles relèvent de la SCA (pip-audit, Trivy).
+  - **Routes ou chemins non exercés**. L'IAST ne voit que le code exécuté par les tests : une nouvelle route vulnérable, absente de la liste `parametrize`, passerait inaperçue. Il en va de même pour une saisie transformée avant d'arriver au SQL (encodée, tronquée…), car le marqueur n'y apparaîtrait plus tel quel.
 
 ### Étape 4 – Performance du pipeline
 
