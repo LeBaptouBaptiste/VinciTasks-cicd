@@ -545,6 +545,8 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
 **Premier scan** (run [47088148366](https://github.com/LeBaptouBaptiste/VinciTasks-cicd/actions/runs/47088148366), commit `008ce28`) : **échec**, 63 règles PASS, 1 FAIL, 3 WARN, 1 IGNORE.
 
+![Run DAST en échec sur la règle 10021](<Capture d'écran 2026-12-03 120347.png>)
+
 ZAP a aussi exploré `/`, `/robots.txt` et `/sitemap.xml`. Ce sont des pages 404 que Flask renvoie **en HTML** : les en-têtes visant le navigateur (CSP) y comptent donc aussi.
 
 | Règle | Alerte (risque ZAP) | URL | Décision | Justification (PSSI) |
