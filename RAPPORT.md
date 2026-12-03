@@ -604,7 +604,33 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 
 ### Étape 3 – IAST pédagogique
 
-<!-- Personne B -->
+- Comment `tests/test_iast.py` détecte une injection :
+  - **Puits instrumenté** : `monkeypatch` remplace `routes.get_db` par une `SondeConnexion` qui intercepte chaque appel à `execute()` avant de le transmettre à SQLite.
+  - **Marqueur** : les tests fonctionnels envoient la valeur `ZZTAINTZZ` dans le corps JSON, la chaîne de requête et le YAML importé.
+  - **Flux** : si le marqueur apparaît dans le **texte SQL** lui-même, l'entrée a traversé la route jusqu'à la base sans paramétrage, et la sonde lève une alerte. Dans les paramètres liés (`?`), le marqueur reste une valeur et n'est pas signalé.
+  - C'est de l'IAST : la sonde observe l'application **pendant son exécution réelle**, au lieu de lire le code (SAST) ou d'attaquer de l'extérieur (DAST).
+
+- Preuve d'échec sur le code de départ (commit `92c1d2b`, `git switch --detach 92c1d2b` puis copie du test) : la recherche concatène la saisie dans le SQL, et la sonde la voit.
+  ```
+  tests/test_iast.py::...[post-/tasks-corps0] PASSED
+  tests/test_iast.py::...[get-/tasks/search?q=ZZTAINTZZ-None] FAILED
+  tests/test_iast.py::...[post-/tasks/import-- ZZTAINTZZ\n] PASSED
+
+  E       AssertionError: Entrée non paramétrée détectée dans : ["SELECT * FROM tasks WHERE title LIKE '%ZZTAINTZZ%'"]
+  ======================== 1 failed, 2 passed in 0.66s ========================
+  ```
+
+- Preuve de succès sur le code corrigé du jour 3 (`main`, requête paramétrée `LIKE ?`) :
+
+  ![Test IAST au vert sur le code corrigé](<Capture d'écran 2026-12-03 iast-succes.png>)
+
+- Failles de VinciTasks que ce test **ne peut pas** détecter :
+  - **Désérialisation YAML dangereuse** (`yaml.load(..., Loader=yaml.Loader)` dans le code de départ). Sur ce code, le cas `/tasks/import` **passe** alors que la faille est présente. La sonde ne surveille qu'un seul puits, `execute()`, et pas `yaml.load`, `eval` ou `subprocess`.
+  - **Secrets dans le code et configuration dangereuse** (`SECRET_KEY` en dur, serveur de développement, mode debug). Ce sont des valeurs statiques, pas un flux de données entrant : aucun marqueur ne peut les traverser.
+  - **En-têtes de sécurité absents** et autres problèmes de la réponse HTTP. Le test regarde ce que l'application envoie à la base, pas ce qu'elle renvoie au client : c'est le rôle du DAST (étapes 1 et 2).
+  - **Contrôle d'accès** : l'API n'a pas d'authentification, et n'importe qui peut lire ou terminer n'importe quelle tâche. Ce n'est pas une donnée qui atteint un puits, c'est une vérification qui manque : rien à intercepter.
+  - **Dépendances et image vulnérables** (CVE de Flask, Werkzeug, PyYAML, image de base). Elles relèvent de la SCA (pip-audit, Trivy).
+  - **Routes ou chemins non exercés**. L'IAST ne voit que le code exécuté par les tests : une nouvelle route vulnérable, absente de la liste `parametrize`, passerait inaperçue. Il en va de même pour une saisie transformée avant d'arriver au SQL (encodée, tronquée…), car le marqueur n'y apparaîtrait plus tel quel.
 
 ### Étape 4 – Performance du pipeline
 
@@ -616,4 +642,29 @@ Les WARN 10063 et 90004 ont aussi été corrigées : deux lignes de plus suffisa
 
 ### Étape 6 – Analyse de cause d'un échec
 
-<!-- À deux -->
+Échec choisi : **la PR #16 (sécurité du pipeline, jour 3A) bloquée par gitleaks** le 2 décembre.
+
+1. **Symptôme**
+   - Workflow `Sécurité`, job `Secrets (gitleaks)`, étape `gitleaks/gitleaks-action`, sur la PR #16, après le commit `3ec8490`.
+   - Message dans le log : `🛑 Leaks detected, see job summary for details`. Le résumé du job indique la règle `aws-access-token`, le commit `3ec8490`, le fichier `RAPPORT.md` et la ligne `250`. Le job est requis par le ruleset de `main`, donc la fusion est bloquée.
+
+   ![Résumé du job gitleaks en échec sur la PR #16](<Capture d'écran 2026-12-03 gitleaks-echec-pr16.png>)
+
+2. **Composant défaillant** : l'**outil**, et plus précisément sa **configuration**. Le code de l'application n'est pas en cause. Le même outil, gitleaks, tourne à deux endroits (hook pre-commit en local, `gitleaks-action` en CI) avec deux versions différentes, donc deux jeux de règles différents.
+
+3. **Cinq pourquoi**
+   1. *Pourquoi la PR est-elle bloquée ?* Le job requis `Secrets (gitleaks)` a trouvé un identifiant de clé AWS (`AKIA…`) dans `RAPPORT.md`.
+   2. *Pourquoi cet identifiant était-il dans le rapport ?* Il y avait été recopié pour expliquer que gitleaks **ne le détectait pas** dans `app/config.py`.
+   3. *Pourquoi pensait-on que gitleaks ne le détectait pas ?* Le gitleaks local, 8.30.1 via le pre-commit, ne le signalait pas. Le hook a donc laissé passer le commit sans alerte.
+   4. *Pourquoi la CI le détecte-t-elle alors ?* `gitleaks-action` v2.3.9 télécharge **sa propre version par défaut, 8.24.3**. Sa règle `aws-access-token` accepte `[A-Z0-9]{16}` après `AKIA`, alors que la 8.30.1 n'accepte que l'alphabet base32 (`A-Z`, `2-7`). La valeur, qui se termine par `0001`, n'est détectée que par la 8.24.3.
+   5. *Pourquoi les deux versions ont-elles pu diverger sans que personne ne le voie ?* La version de gitleaks est définie à deux endroits indépendants : `rev:` dans `.pre-commit-config.yaml`, et la version implicite de l'action dans `security.yml`. **Aucune source unique ni aucune vérification ne les relie.**
+
+   **Cause principale** : une configuration d'outillage non alignée entre le poste du développeur et la CI. Le contrôle local donnait une fausse assurance (« pas détecté »), et on a pris une décision sur cette base. Cause secondaire : une mauvaise pratique, citer une valeur sensible dans la documentation, même révoquée.
+
+4. **Correction et contrôle ajouté**
+   - *Correction appliquée* (commit `f5d15c4`) : valeur masquée dans le rapport (`AKIA…`), empreintes du secret révoqué ajoutées à `.gitleaksignore`, puis scan complet de l'historique vérifié en 8.24.3 et en 8.30.1 (`no leaks found`).
+   - *Contrôle ajouté* (cette branche), pour que la cause principale ne se reproduise pas :
+     - `security.yml` fixe la version de la CI (`GITLEAKS_VERSION: "8.30.1"`, variable lue par `gitleaks-action`). La CI et le pre-commit appliquent donc les **mêmes règles**.
+     - Une étape du job `Secrets (gitleaks)` vérifie que le `rev:` de `.pre-commit-config.yaml` est égal à `GITLEAKS_VERSION`. Si une mise à jour (Dependabot, ou une modification manuelle) change l'un sans l'autre, le job échoue tout de suite avec un message explicite, **avant** que la divergence produise un faux sentiment de sécurité. Vérifié en local : `v8.30.1` → OK, `v8.24.3` → échec.
+     - Bonne pratique, à respecter par la relecture plutôt que par un outil : ne jamais recopier une valeur de secret dans un document, même révoquée ou partielle. Seul son emplacement (fichier, ligne, commit) est cité.
+   - *Choix de la 8.30.1 plutôt que de la 8.24.3* : la règle base32 de la version récente correspond au vrai format des identifiants AWS. Elle ne perd donc aucune vraie clé, et elle évite les faux positifs sur des valeurs qui n'en sont pas, comme notre identifiant fictif.

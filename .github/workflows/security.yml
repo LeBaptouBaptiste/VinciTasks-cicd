@@ -24,11 +24,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      # Même version que le hook pre-commit (.pre-commit-config.yaml) : sans cela,
+      # gitleaks-action prend sa version par défaut (8.24.3) et les règles divergent
+      GITLEAKS_VERSION: "8.30.1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Vérifier que le pre-commit utilise la même version de gitleaks
+        run: |
+          if ! grep -Eq "^[[:space:]]*rev: v${GITLEAKS_VERSION}[[:space:]]*$" .pre-commit-config.yaml; then
+            echo "::error file=.pre-commit-config.yaml::Version gitleaks du pre-commit différente de la CI (v${GITLEAKS_VERSION}). Alignez les deux."
+            exit 1
+          fi
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
