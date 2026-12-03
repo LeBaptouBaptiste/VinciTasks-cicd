@@ -184,8 +184,6 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   ![Résumé du build Docker](<Capture d'écran 2026-12-02 143413.png>)
 
-  <!-- À compléter : capture du résumé « Déploiement en production » (image, version, commit, auteur) -->
-
 - Release automatique (étape 8) :
 
   Le job `release` ne s'exécute que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après la production, avec la seule permission `contents: write`. Il crée la release GitHub avec des notes générées à partir des PR fusionnées (`gh release create --generate-notes --verify-tag`).
