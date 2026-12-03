@@ -5,15 +5,23 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Attendre 7 jours avant de proposer une version tout juste publiée :
+    # une version piégée (paquet compromis) est en général retirée dans ce délai
+    cooldown:
+      default-days: 7
 
   # Actions utilisées dans .github/workflows (met aussi à jour les SHA épinglés)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
 
   # Image de base du Dockerfile
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
