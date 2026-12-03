@@ -1,0 +1,67 @@
+name: DAST
+
+# PSSI R9 : tests de sécurité dynamiques sur l'application démarrée (recette simulée)
+on:
+  workflow_run:
+    workflows: [CD]
+    types: [completed]
+  workflow_dispatch:
+
+# Aucun droit par défaut : chaque job déclare ce dont il a besoin
+permissions: {}
+
+jobs:
+  zap:
+    name: Scan ZAP baseline
+    # Uniquement si le CD a réussi (ou lancement manuel)
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    # Un scan bloqué ne doit pas occuper un runner pendant 6 h (valeur par défaut)
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Après le CD : scanner exactement le commit qui vient d'être déployé
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Construire et démarrer l'application (recette simulée)
+        run: |
+          docker build -t vincitasks:dast .
+          docker run -d --name vincitasks-dast -p 8000:8000 vincitasks:dast
+          for i in $(seq 1 20); do
+            curl -fsS http://localhost:8000/health && exit 0
+            sleep 2
+          done
+          echo "L'application ne répond pas"; docker logs vincitasks-dast; exit 1
+
+      - name: Créer une tâche de test
+        run: |
+          curl -fsS -X POST http://localhost:8000/tasks \
+            -H "Content-Type: application/json" \
+            -d '{"title": "Tâche créée pour le scan DAST"}'
+
+      - name: Scan baseline OWASP ZAP
+        run: |
+          chmod a+w "$PWD"
+          # Image ZAP « stable » épinglée par digest (relevé le 2026-12-03)
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://localhost:8000/tasks -c zap-rules.tsv \
+            -r zap-rapport.html -J zap-rapport.json -I
+
+      - name: Archiver les rapports ZAP
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zap-rapport-${{ github.event.workflow_run.head_sha || github.sha }}
+          path: |
+            zap-rapport.html
+            zap-rapport.json
+          retention-days: 30
+
+      - name: Arrêter l'application
+        if: always()
+        run: docker rm -f vincitasks-dast || true
