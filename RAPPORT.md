@@ -446,6 +446,12 @@ Dépôt : LeBaptouBaptiste/VinciTasks-cicd
 
   **3. Après correction :** `19 passed` (10 tests de sécurité et 9 tests existants), `ruff` ne signale rien, `bandit --severity-level medium` sort avec le code 0 et Semgrep trouve **0 problème**. Une vérification de bout en bout sur l'image construite confirme le résultat : l'injection SQL renvoie `[]`, la recherche `secr` trouve la tâche, et le YAML malveillant reçoit un `400 Document YAML invalide`.
 
+  **4. Preuve dans le pipeline (PR #31).** Les tests ont été poussés seuls dans un premier commit (`da044ea`). La CI a échoué avec `8 failed, 11 passed` (run 47064153733), et `bandit`, `sca` et `image` étaient eux aussi en échec : la fusion était bloquée par les checks requis.
+
+  ![PR bloquée : tests de non-régression rouges avant correction](<Capture d'écran 2026-12-03 091126.png>)
+
+  Le commit de correction (`299ca6e`) a fait passer les 7 checks requis au vert (run CI 47064383443), ainsi que `sast`. Après la fusion, les 6 alertes Semgrep de Security › Code scanning sont passées automatiquement à l'état **fixed**. Les PR Dependabot devenues inutiles (Flask, Werkzeug, Requests, PyYAML, gunicorn) ont été fermées par Dependabot. Restent ouvertes celles qui ne sont pas couvertes par ce travail : pytest et les actions.
+
   Le test YAML ne se contente pas de vérifier le code HTTP. Il remplace `os.system` par un espion et vérifie qu'il n'est jamais appelé : on teste ainsi l'absence d'exécution de code, qui est le vrai risque, et pas seulement la réponse.
 
 - Mise à jour des dépendances (étape 10) :
